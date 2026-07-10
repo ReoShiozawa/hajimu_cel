@@ -1,0 +1,25 @@
+{
+  "name": "jp_cel",
+  "version": "0.2.0",
+  "description": "はじむからExcel風にxlsx、シート、セル、範囲、CSVを扱う表計算パッケージ",
+  "author": "HajimuProject開発チーム",
+  "license": "MIT",
+  "language": "C++20",
+  "repository": "https://github.com/ReoShiozawa/hajimu_cel",
+  "keywords": [
+    "excel",
+    "xlsx",
+    "spreadsheet",
+    "csv",
+    "automation"
+  ],
+  "dependencies": {},
+  "plugin": "build/jp_cel.hjp",
+  "メイン": "jp_cel.hjp",
+  "platforms": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "ビルド": "make"
+}
