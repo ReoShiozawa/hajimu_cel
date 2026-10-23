@@ -1,4 +1,5 @@
 {
+  "schema_version": 2,
   "name": "jp_cel",
   "version": "0.2.0",
   "description": "はじむからExcel風にxlsx、シート、セル、範囲、CSVを扱う表計算パッケージ",
@@ -14,12 +15,11 @@
     "automation"
   ],
   "dependencies": {},
-  "plugin": "build/jp_cel.hjp",
-  "メイン": "jp_cel.hjp",
+  "entry": "build/jp_cel.hjp",
   "platforms": [
     "macos",
     "linux",
     "windows"
   ],
-  "ビルド": "make"
+  "build": "make"
 }

@@ -482,6 +482,8 @@ HajimuPluginFunc functions[] = {
 
 extern "C" {
 
+HAJIMU_PLUGIN_ABI_EXPORT()
+
 HAJIMU_PLUGIN_EXPORT HajimuPluginInfo* hajimu_plugin_init(void) {
     static HajimuPluginInfo info = {
         .name = "jp_cel",
