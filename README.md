@@ -121,4 +121,5 @@ ctest --test-dir build --output-on-failure
 
 ## ライセンス
 
-MIT License。詳細は [LICENSE](LICENSE) を参照してください。
+[MIT License](LICENSE) © 2026 Reo Shiozawa。既存の著作権表示も保持しています。
+[第三者の権利表示と再配布条件](THIRD_PARTY_NOTICES.txt)も参照してください。
