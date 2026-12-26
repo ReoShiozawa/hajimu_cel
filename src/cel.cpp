@@ -935,20 +935,26 @@ bool parse_csv_stream(std::istream& in, std::vector<std::vector<std::string>>& r
     std::vector<std::string> row;
     std::string field;
     bool quoted = false;
-    bool saw_anything = false;
+    bool record_started = false;
+    bool closed_quote = false;
     char ch;
     auto finish_field = [&]() {
+        closed_quote = false;
         row.push_back(std::move(field));
         field.clear();
     };
     auto finish_row = [&]() {
         finish_field();
+        record_started = false;
         rows.push_back(std::move(row));
         row.clear();
     };
 
+    size_t finished_cells = 0;
     while (in.get(ch)) {
-        saw_anything = true;
+        // Convert limits into admission checks, before accumulating entire oversized tables.
+        if (rows.size() >= static_cast<size_t>(XLSX_MAX_ROWS)) return fail("CSVの行数が上限を超えています。");
+        record_started = true;
         if (quoted) {
             if (ch == '"') {
                 if (in.peek() == '"') {
@@ -956,12 +962,20 @@ bool parse_csv_stream(std::istream& in, std::vector<std::vector<std::string>>& r
                     field += '"';
                 } else {
                     quoted = false;
+                    closed_quote = true;
                 }
             } else {
                 field += ch;
             }
             continue;
         }
+        if (ch == ',' || ch == '\r' || ch == '\n') {
+            if (row.size() >= static_cast<size_t>(XLSX_MAX_COLUMNS) || finished_cells >= MAX_OPERATION_CELLS)
+                return fail("CSVのセル数または列数が上限を超えています。");
+            ++finished_cells;
+        }
+        if (closed_quote && ch != ',' && ch != '\r' && ch != '\n')
+            return fail("CSVの閉じ引用符の後には区切りが必要です。");
         if (ch == '"' && field.empty()) {
             quoted = true;
         } else if (ch == ',') {
@@ -971,13 +985,19 @@ bool parse_csv_stream(std::istream& in, std::vector<std::vector<std::string>>& r
         } else if (ch == '\r') {
             if (in.peek() == '\n') in.get(ch);
             finish_row();
+        } else if (ch == '"') {
+            return fail("CSVの引用符の位置が不正です。");
         } else {
             field += ch;
         }
     }
+    if (in.bad()) return fail("CSVの読込中にエラーが発生しました。");
     if (quoted) return fail("CSVの引用符が閉じられていません。");
-    if (saw_anything && (!field.empty() || !row.empty())) finish_row();
-    if (!rows.empty() && !rows[0].empty() && rows[0][0].rfind("\xEF\xBB\xBF", 0) == 0) rows[0][0].erase(0, 3);
+    if (record_started) {
+        if (row.size() >= static_cast<size_t>(XLSX_MAX_COLUMNS) || finished_cells >= MAX_OPERATION_CELLS)
+            return fail("CSVのセル数または列数が上限を超えています。");
+        finish_row();
+    }
     return true;
 }
 
@@ -1611,6 +1631,9 @@ bool set_range(int sheet_id, const std::string& start_address, const std::vector
     uint64_t cell_count = 0;
     for (const auto& row : values) {
         max_columns = std::max(max_columns, row.size());
+        for (const auto& value : row)
+            if (value.kind == CellKind::Number && !std::isfinite(value.number))
+                return fail("範囲に有限でない数値が含まれています。");
         cell_count += row.size();
         if (cell_count > MAX_OPERATION_CELLS) return fail("一度に設定できるセル数は1000万セルまでです。");
     }
@@ -1621,7 +1644,6 @@ bool set_range(int sheet_id, const std::string& start_address, const std::vector
     for (size_t r = 0; r < values.size(); r++) {
         for (size_t c = 0; c < values[r].size(); c++) {
             const CellValue& value = values[r][c];
-            if (value.kind == CellKind::Number && !std::isfinite(value.number)) return fail("範囲に有限でない数値が含まれています。");
             ensure_cell(*sheet, start->first + static_cast<int>(r), start->second + static_cast<int>(c)).value = value;
         }
     }
@@ -2095,6 +2117,13 @@ std::vector<std::vector<CellValue>> read_csv(const std::string& path) {
     if (!in) {
         fail("CSVを開けません: " + path);
         return rows;
+    }
+    char bom[3]{};
+    in.read(bom, sizeof(bom));
+    if (in.gcount() != 3 || std::string(bom, 3) != "\xEF\xBB\xBF") {
+        in.clear();
+        in.seekg(0);
+        if (!in) { fail("CSVを読み戻せません。"); return {}; }
     }
     std::vector<std::vector<std::string>> raw_rows;
     if (!parse_csv_stream(in, raw_rows)) return rows;

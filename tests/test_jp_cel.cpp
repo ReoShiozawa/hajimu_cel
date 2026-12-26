@@ -1,5 +1,8 @@
 #include "jp_cel/cel.hpp"
 
+#ifdef NDEBUG
+#undef NDEBUG // Releaseでもassertが検証と準備処理を実行するようにする。
+#endif
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -273,6 +276,21 @@ int main() {
         std::getline(safe_csv, line);
         assert(line == "'=1+1,=SUM(A1:A2)");
     }
+
+    {
+        std::ofstream sample(multiline_csv, std::ios::binary);
+        sample << "\xEF\xBB\xBF" "\"a,b\",c\r\n\"\"";
+    }
+    auto bom_csv = jp_cel::read_csv(multiline_csv.string());
+    assert(bom_csv.size() == 2 && bom_csv[0].size() == 2);
+    assert(jp_cel::cell_value_to_string(bom_csv[0][0]) == "a,b");
+    assert(bom_csv[1].size() == 1 && jp_cel::cell_value_to_string(bom_csv[1][0]).empty());
+    { std::ofstream f(multiline_csv); f << "\"a\"b,c"; }
+    assert(jp_cel::read_csv(multiline_csv.string()).empty() && jp_cel::has_error());
+    assert(jp_cel::set_cell(sheet, "Z1", jp_cel::make_text("before")));
+    assert(!jp_cel::set_range(sheet, "Z1", {{jp_cel::make_text("after"),
+            jp_cel::make_number(std::numeric_limits<double>::infinity())}}));
+    assert(jp_cel::cell_value_to_string(*jp_cel::get_cell(sheet, "Z1")) == "before");
 
     write_compressed_xlsx_fixture(compressed);
     int compressed_book = jp_cel::open_workbook(compressed.string());
