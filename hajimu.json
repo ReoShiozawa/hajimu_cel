@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "jp_cel",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "はじむからExcel風にxlsx、シート、セル、範囲、CSVを扱う表計算パッケージ",
   "author": "HajimuProject開発チーム",
   "license": "MIT",

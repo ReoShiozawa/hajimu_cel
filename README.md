@@ -1,5 +1,13 @@
 # jp-cel
 
+**v0.2.1** | BOM付きの引用CSVの読み取りと、範囲更新に失敗したときの既存セルの保持を修正。
+
+```sh
+hajimu pkg add jp_cel
+hajimu pkg audit
+```
+
+
 `jp-cel` は、はじむ言語から `.xlsx` と CSV を操作するためのクロスプラットフォーム表計算プラグインです。Excel VBA に近い日本語APIで、ブック、シート、セル、範囲、書式、数式、フィルタ、並べ替え、Excelテーブルを扱えます。
 
 Excelアプリ本体は不要です。macOS、Linux、Windowsで同じはじむコードを使い、Excelで開けるファイルを生成できます。
