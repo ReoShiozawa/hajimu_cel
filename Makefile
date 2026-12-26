@@ -28,7 +28,7 @@ CMAKE_FLAGS = -DCMAKE_BUILD_TYPE=Release -Wno-dev -DHAJIMU_INCLUDE_DIR=$(HAJIMU_
 
 all: $(OUTPUT)
 
-$(OUTPUT): CMakeLists.txt src/cel.cpp src/plugin.cpp include/jp_cel/cel.hpp
+$(OUTPUT): CMakeLists.txt src/cel.cpp src/staged_output.hpp src/plugin.cpp include/jp_cel/cel.hpp
 	cmake -S . -B $(BUILD_DIR) $(CMAKE_FLAGS)
 	cmake --build $(BUILD_DIR) -j$(NCPU)
 	@echo "ビルド完了: $(OUTPUT)"

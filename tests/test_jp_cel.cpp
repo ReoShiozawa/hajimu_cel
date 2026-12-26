@@ -1,7 +1,7 @@
 #include "jp_cel/cel.hpp"
 
 #ifdef NDEBUG
-#undef NDEBUG
+#undef NDEBUG // Releaseでもassertが検証と準備処理を実行するようにする。
 #endif
 #include <cassert>
 #include <cmath>
