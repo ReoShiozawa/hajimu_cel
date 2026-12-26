@@ -1,7 +1,7 @@
 #include "jp_cel/cel.hpp"
 
 #include <algorithm>
-#include <chrono>
+#include "staged_output.hpp"
 #include <cmath>
 #include <cctype>
 #include <cstdint>
@@ -292,17 +292,17 @@ uint32_t crc32(const std::string& data) {
     return c ^ 0xffffffffu;
 }
 
-void write_u16(std::ostream& out, uint16_t value) {
+void write_u16(detail::StagedOutput& out, uint16_t value) {
     out.put(static_cast<char>(value & 0xff));
     out.put(static_cast<char>((value >> 8) & 0xff));
 }
 
-void write_u32(std::ostream& out, uint32_t value) {
+void write_u32(detail::StagedOutput& out, uint32_t value) {
     write_u16(out, static_cast<uint16_t>(value & 0xffff));
     write_u16(out, static_cast<uint16_t>((value >> 16) & 0xffff));
 }
 
-bool write_zip(const std::string& path, std::vector<ZipEntry> entries) {
+bool write_zip(detail::StagedOutput& out, const std::string& path, std::vector<ZipEntry> entries) {
     if (entries.size() > MAX_ZIP_ENTRIES) return fail("xlsxの内部ファイル数が上限を超えています。");
     uint64_t total_size = 0;
     for (const auto& entry : entries) {
@@ -317,8 +317,7 @@ bool write_zip(const std::string& path, std::vector<ZipEntry> entries) {
             return fail("xlsx全体がZIP32形式の上限を超えています。");
         }
     }
-    std::ofstream out(path, std::ios::binary);
-    if (!out) return fail("保存に失敗しました。ファイルを開けません: " + path);
+    if (!out) return fail("保存用の一時ファイルを作成できません: " + path);
 
     for (auto& entry : entries) {
         entry.crc = crc32(entry.data);
@@ -376,43 +375,22 @@ bool write_zip(const std::string& path, std::vector<ZipEntry> entries) {
 
 bool write_zip_atomic(const std::string& path, std::vector<ZipEntry> entries) {
     namespace fs = std::filesystem;
-    fs::path target(path);
-    fs::path parent = target.parent_path().empty() ? fs::current_path() : target.parent_path();
-    std::error_code ec;
-    if (!fs::exists(parent, ec) || !fs::is_directory(parent, ec)) {
-        return fail("保存先のディレクトリが見つかりません: " + parent.string());
-    }
+    try {
+        std::u8string filename(path.begin(), path.end());
+        fs::path target(filename);
+        fs::path parent = target.has_parent_path() ? target.parent_path() : fs::path(".");
+        std::error_code ec;
+        auto state = fs::symlink_status(target, ec);
+        if (ec && ec != std::errc::no_such_file_or_directory) return fail("保存先を確認できません: " + path);
+        if (fs::exists(state) && !fs::is_regular_file(state)) return fail("保存先には通常ファイルを指定してください: " + path);
 
-    auto nonce = std::chrono::high_resolution_clock::now().time_since_epoch().count();
-    fs::path temporary = parent / (target.filename().string() + ".jp-cel-" + std::to_string(nonce) + ".tmp");
-    fs::path backup = parent / (target.filename().string() + ".jp-cel-" + std::to_string(nonce) + ".bak");
-    if (!write_zip(temporary.string(), std::move(entries))) {
-        fs::remove(temporary, ec);
-        return false;
+        detail::StagedOutput staged(parent);
+        if (!write_zip(staged, path, std::move(entries))) return false;
+        if (!staged.publish(target)) return fail("既存ファイルを変更せず保存を中止しました: " + path);
+        return true;
+    } catch (const std::exception&) {
+        return fail("一時ファイルを用意できません: " + path);
     }
-
-    bool had_target = fs::exists(target, ec);
-    if (ec) {
-        fs::remove(temporary, ec);
-        return fail("保存先を確認できません: " + path);
-    }
-    if (had_target) {
-        fs::rename(target, backup, ec);
-        if (ec) {
-            fs::remove(temporary, ec);
-            return fail("既存ファイルを更新できません。Excelで開かれていないか確認してください: " + path);
-        }
-    }
-
-    fs::rename(temporary, target, ec);
-    if (ec) {
-        std::error_code restore_error;
-        if (had_target) fs::rename(backup, target, restore_error);
-        fs::remove(temporary, restore_error);
-        return fail("一時ファイルを保存先へ移動できません: " + path);
-    }
-    if (had_target) fs::remove(backup, ec);
-    return true;
 }
 
 uint16_t read_le16(const std::string& data, size_t offset) {

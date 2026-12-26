@@ -226,6 +226,16 @@ int main() {
     assert(fs::exists(out));
     assert(fs::file_size(out) > 0);
 
+    // A directory is not a workbook destination; it and its contents must remain in place.
+    const auto dir_target = out.parent_path() / "jp_cel_directory_save_test";
+    assert(fs::create_directory(dir_target));
+    { std::ofstream marker(dir_target / "marker"); marker << "kept"; }
+    assert(!jp_cel::save_workbook_as(book, dir_target.string()));
+    assert(fs::is_directory(dir_target) && fs::exists(dir_target / "marker"));
+    fs::remove(dir_target / "marker");
+    fs::remove(dir_target);
+    assert(fs::exists(out));
+
     int reopened = jp_cel::open_workbook(out.string());
     assert(reopened > 0);
     int reopened_sheet = jp_cel::get_sheet(reopened, "売上");

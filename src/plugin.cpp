@@ -487,7 +487,7 @@ HAJIMU_PLUGIN_ABI_EXPORT()
 HAJIMU_PLUGIN_EXPORT HajimuPluginInfo* hajimu_plugin_init(void) {
     static HajimuPluginInfo info = {
         .name = "jp_cel",
-        .version = "0.2.1",
+        .version = "0.2.2",
         .author = "HajimuProject開発チーム",
         .description = "はじむからExcel風にxlsx、シート、セル、範囲、CSVを扱う表計算パッケージ",
         .functions = functions,
