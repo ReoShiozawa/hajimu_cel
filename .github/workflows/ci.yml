@@ -27,7 +27,7 @@ jobs:
 
       - name: Install zlib on Windows
         if: runner.os == 'Windows'
-        run: vcpkg install zlib:x64-windows
+        run: vcpkg install zlib:x64-windows-static-md
 
       - name: Configure
         shell: bash
@@ -42,7 +42,7 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             cmake_args+=(
               -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
-              -DVCPKG_TARGET_TRIPLET=x64-windows
+              -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
             )
           fi
           cmake "${cmake_args[@]}"
@@ -58,6 +58,12 @@ jobs:
         with:
           subject-path: build/**/*.hjp
           artifact-name: sbom-${{ matrix.os }}
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: plugin-${{ matrix.os }}
+          path: build/**/*.hjp
+          if-no-files-found: error
     permissions:
       contents: read
       id-token: write
