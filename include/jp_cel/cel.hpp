@@ -132,6 +132,8 @@ bool make_table(int sheet_id, const std::string& range, const std::string& name)
 bool request_recalculation(int workbook_id);
 
 std::vector<std::vector<CellValue>> read_csv(const std::string& path);
+bool write_csv_spreadsheet(const std::string& path,const std::vector<std::vector<CellValue>>& rows);
+bool range_to_csv_spreadsheet(int sheet_id,const std::string& range,const std::string& path);
 bool write_csv(const std::string& path, const std::vector<std::vector<CellValue>>& rows);
 bool csv_to_sheet(int sheet_id, const std::string& path, const std::string& start_address);
 bool range_to_csv(int sheet_id, const std::string& range, const std::string& path);

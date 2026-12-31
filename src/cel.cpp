@@ -1,6 +1,8 @@
 #include "jp_cel/cel.hpp"
 
 #include <algorithm>
+#include <charconv>
+#include <locale>
 #include "staged_output.hpp"
 #include <cmath>
 #include <cctype>
@@ -268,9 +270,20 @@ std::string value_to_formula_text(const std::string& formula) {
 }
 
 std::string number_to_string(double value) {
-    std::ostringstream oss;
-    oss << std::setprecision(15) << value;
-    return oss.str();
+    // ロケールに依存せず、同じFloat64へ復元できる最短表現を採用する。
+    char buffer[64];
+    auto r=std::to_chars(buffer,buffer+sizeof(buffer),value,std::chars_format::general);
+    if(r.ec!=std::errc{}) throw std::runtime_error("数値を文字列化できません");
+    return std::string(buffer,r.ptr);
+}
+
+bool parse_decimal(const std::string& text,double& value) {
+    if(text.empty())return false;
+    auto first=text.data(),last=first+text.size();
+    if(*first=='+'){++first;if(first!=last&&(*first=='+'||*first=='-'))return false;}
+    if(first==last)return false;
+    auto r=std::from_chars(first,last,value,std::chars_format::general);
+    return r.ec==std::errc{}&&r.ptr==last&&std::isfinite(value);
 }
 
 uint32_t crc32(const std::string& data) {
@@ -498,6 +511,7 @@ bool read_zip(const std::string& path, std::map<std::string, std::string>& entri
 
 std::string content_types_xml(int sheet_count, int table_count) {
     std::ostringstream xml;
+    xml.imbue(std::locale::classic());
     xml << R"(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>)"
         << R"(<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">)"
         << R"(<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>)"
@@ -529,6 +543,7 @@ std::string root_rels_xml() {
 
 std::string workbook_xml(const Workbook& workbook) {
     std::ostringstream xml;
+    xml.imbue(std::locale::classic());
     xml << R"(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>)"
         << R"(<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" )"
         << R"(xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>)";
@@ -546,6 +561,7 @@ std::string workbook_xml(const Workbook& workbook) {
 
 std::string workbook_rels_xml(int sheet_count) {
     std::ostringstream xml;
+    xml.imbue(std::locale::classic());
     xml << R"(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>)"
         << R"(<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">)";
     for (int i = 1; i <= sheet_count; i++) {
@@ -650,6 +666,7 @@ std::string styles_xml(const StyleBook& book) {
     };
 
     std::ostringstream xml;
+    xml.imbue(std::locale::classic());
     xml << R"(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>)"
         << R"(<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">)";
     if (!number_formats.empty()) {
@@ -720,6 +737,7 @@ std::string sheet_xml(const Sheet& sheet, StyleBook& styles, const std::vector<i
     }
 
     std::ostringstream xml;
+    xml.imbue(std::locale::classic());
     xml << R"(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>)"
         << R"(<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" )"
         << R"(xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">)";
@@ -799,6 +817,7 @@ std::vector<std::string> table_column_names(const Sheet& sheet, const TableRef& 
 std::string table_xml(const Sheet& sheet, const TableRef& table, int table_id) {
     auto columns = table_column_names(sheet, table);
     std::ostringstream xml;
+    xml.imbue(std::locale::classic());
     xml << R"(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>)"
         << R"(<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id=")" << table_id
         << R"(" name=")" << attr_escape(table.name) << R"(" displayName=")" << attr_escape(table.name)
@@ -816,6 +835,7 @@ std::string table_xml(const Sheet& sheet, const TableRef& table, int table_id) {
 
 std::string table_relationships_xml(const std::vector<int>& table_ids) {
     std::ostringstream xml;
+    xml.imbue(std::locale::classic());
     xml << R"(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>)"
         << R"(<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">)";
     for (size_t i = 0; i < table_ids.size(); i++) {
@@ -900,8 +920,9 @@ std::string csv_escape(const std::string& value) {
     return out;
 }
 
-std::string csv_output_value(const CellValue& value) {
+std::string csv_output_value(const CellValue& value,bool spreadsheet) {
     std::string text = cell_value_to_string(value);
+    if(spreadsheet && !text.empty() && (value.kind==CellKind::Text||value.kind==CellKind::Formula))return "'"+text;
     if (value.kind == CellKind::Text && !text.empty()
         && (text[0] == '=' || text[0] == '+' || text[0] == '-' || text[0] == '@')) {
         return "'" + text;
@@ -983,10 +1004,9 @@ CellValue parse_text_value(const std::string& text) {
     std::string trimmed = trim(text);
     if (trimmed == "真" || trimmed == "true" || trimmed == "TRUE") return make_bool(true);
     if (trimmed == "偽" || trimmed == "false" || trimmed == "FALSE") return make_bool(false);
-    if (!trimmed.empty() && trimmed[0] == '=') return make_formula(trimmed);
-    char* end = nullptr;
-    double value = std::strtod(trimmed.c_str(), &end);
-    if (end && *end == '\0' && !trimmed.empty()) return make_number(value);
+    // 数式は明示的な<f>要素だけで認識し、数値欄から推論しない。
+    double value=0;
+    if(parse_decimal(trimmed,value))return make_number(value);
     return make_text(text);
 }
 
@@ -994,9 +1014,8 @@ CellValue parse_csv_value(const std::string& text) {
     std::string trimmed = trim(text);
     if (trimmed == "真" || trimmed == "true" || trimmed == "TRUE") return make_bool(true);
     if (trimmed == "偽" || trimmed == "false" || trimmed == "FALSE") return make_bool(false);
-    char* end = nullptr;
-    double value = std::strtod(trimmed.c_str(), &end);
-    if (end && *end == '\0' && !trimmed.empty() && std::isfinite(value)) return make_number(value);
+    double value=0;
+    if(parse_decimal(trimmed,value))return make_number(value);
     // CSV由来の =、+、-、@ は数式として解釈せず、文字列のまま安全に取り込む。
     return make_text(text);
 }
@@ -1199,7 +1218,7 @@ void parse_sheet_xml_into(Sheet& sheet, const std::string& xml, const std::vecto
         std::string attrs = (*it)[1].str();
         int first = std::atoi(attr_value(attrs, "min").c_str());
         int last = std::atoi(attr_value(attrs, "max").c_str());
-        double width = std::strtod(attr_value(attrs, "width").c_str(), nullptr);
+        double width=0;if(!parse_decimal(attr_value(attrs,"width"),width))continue;
         if (first < 1 || last < first || last > XLSX_MAX_COLUMNS || width <= 0) continue;
         for (int col = first; col <= last; col++) sheet.column_widths[col] = width;
     }
@@ -1207,7 +1226,7 @@ void parse_sheet_xml_into(Sheet& sheet, const std::string& xml, const std::vecto
     for (auto it = std::sregex_iterator(xml.begin(), xml.end(), row_re); it != std::sregex_iterator(); ++it) {
         std::string attrs = (*it)[1].str();
         int row = std::atoi(attr_value(attrs, "r").c_str());
-        double height = std::strtod(attr_value(attrs, "ht").c_str(), nullptr);
+        double height=0;if(!parse_decimal(attr_value(attrs,"ht"),height))continue;
         if (row >= 1 && row <= XLSX_MAX_ROWS && height > 0) sheet.row_heights[row] = height;
     }
 
@@ -1942,9 +1961,7 @@ bool sort_range(int sheet_id, const std::string& range, const std::string& colum
             return true;
         }
         std::string text = cell_value_to_string(value);
-        char* end = nullptr;
-        out = std::strtod(text.c_str(), &end);
-        return end && *end == '\0' && !text.empty();
+        return parse_decimal(trim(text),out);
     };
     auto less_row = [&](const RowSnapshot& left, const RowSnapshot& right) {
         double left_number = 0;
@@ -2121,20 +2138,45 @@ std::vector<std::vector<CellValue>> read_csv(const std::string& path) {
     return rows;
 }
 
-bool write_csv(const std::string& path, const std::vector<std::vector<CellValue>>& rows) {
+bool write_csv_impl(const std::string& path, const std::vector<std::vector<CellValue>>& rows,bool spreadsheet) {
     clear_error();
-    std::ofstream out(path);
-    if (!out) return fail("CSVを書き込めません: " + path);
-    for (size_t r = 0; r < rows.size(); r++) {
-        for (size_t c = 0; c < rows[r].size(); c++) {
-            if (c) out << ",";
-            out << csv_escape(csv_output_value(rows[r][c]));
+    namespace fs=std::filesystem;
+    try{
+        fs::path target(std::u8string(path.begin(),path.end()));
+        auto parent=target.has_parent_path()?target.parent_path():fs::path(".");
+        std::error_code ec;
+        auto state=fs::symlink_status(target,ec);
+        if(ec&&ec!=std::errc::no_such_file_or_directory)return fail("CSV保存先を確認できません");
+        if(fs::exists(state)&&!fs::is_regular_file(state))return fail("CSV保存先は通常ファイルにしてください");
+        detail::StagedOutput out(parent);
+        if(rows.size()>static_cast<size_t>(XLSX_MAX_ROWS))return fail("CSV行数上限です");
+        size_t bytes=0,cells=0;
+        auto append=[&](const std::string& part){
+            if(part.size()>MAX_ARCHIVE_SIZE-bytes)throw std::runtime_error("CSVのサイズ上限です");
+            out.write(part.data(),static_cast<std::streamsize>(part.size()));bytes+=part.size();
+        };
+        for(size_t r=0;r<rows.size();++r){
+            if(rows[r].size()>static_cast<size_t>(XLSX_MAX_COLUMNS)||rows[r].size()>MAX_OPERATION_CELLS-cells)return fail("CSVのセル数または列数上限です");
+            cells+=rows[r].size();
+            for(size_t c=0;c<rows[r].size();++c){
+                if(c)append(",");
+                const auto& value=rows[r][c];
+                if(value.kind==CellKind::Number&&!std::isfinite(value.number))return fail("有限の数値が必要です");
+                if(value.text.size()>16*1024*1024||value.text.find('\0')!=std::string::npos)return fail("CSVのセルサイズまたはNULが不正です");
+                append(csv_escape(csv_output_value(value,spreadsheet)));
+            }
+            if(r+1<rows.size())append("\n");
         }
-        if (r + 1 < rows.size()) out << "\n";
-    }
-    return static_cast<bool>(out);
+        if(!out||!out.publish(target))return fail("CSV保存失敗。既存ファイルは変更していません");
+        return true;
+    }catch(const std::exception& e){return fail(e.what());}
 }
-
+bool write_csv(const std::string& path,const std::vector<std::vector<CellValue>>& rows){
+    return write_csv_impl(path,rows,false);
+}
+bool write_csv_spreadsheet(const std::string& path,const std::vector<std::vector<CellValue>>& rows){
+    return write_csv_impl(path,rows,true);
+}
 bool csv_to_sheet(int sheet_id, const std::string& path, const std::string& start_address) {
     auto rows = read_csv(path);
     if (has_error()) return false;
@@ -2145,6 +2187,10 @@ bool range_to_csv(int sheet_id, const std::string& range, const std::string& pat
     auto rows = get_range(sheet_id, range);
     if (has_error()) return false;
     return write_csv(path, rows);
+}
+
+bool range_to_csv_spreadsheet(int sheet_id,const std::string& range,const std::string& path){
+    auto rows=get_range(sheet_id,range);if(has_error())return false;return write_csv_spreadsheet(path,rows);
 }
 
 std::string sum_formula(const std::string& range) {
@@ -2254,6 +2300,7 @@ std::string date_from_serial(double serial) {
     if (whole > 60) whole--;
     auto [year, month, day] = civil_from_days(days_from_civil(1899, 12, 31) + whole);
     std::ostringstream out;
+    out.imbue(std::locale::classic());
     out << std::setfill('0') << std::setw(4) << year << '-' << std::setw(2) << month << '-' << std::setw(2) << day;
     return out.str();
 }

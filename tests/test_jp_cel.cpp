@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <locale>
 #include <string>
 #include <vector>
 #include <zlib.h>
@@ -286,6 +287,19 @@ int main() {
         std::getline(safe_csv, line);
         assert(line == "'=1+1,=SUM(A1:A2)");
     }
+    // OSの言語設定に依存しない数値の往復。
+    struct CommaPoint : std::numpunct<char> { char do_decimal_point() const override { return ','; } };
+    auto prior_locale=std::locale::global(std::locale(std::locale::classic(),new CommaPoint));
+    const double precise=std::nextafter(1.0,2.0);
+    assert(jp_cel::cell_value_to_string(jp_cel::make_number(precise))=="1.0000000000000002");
+    assert(jp_cel::write_csv(csv.string(),{{jp_cel::make_number(precise),jp_cel::make_number(-0.125)}}));
+    auto numeric_roundtrip=jp_cel::read_csv(csv.string());
+    assert(numeric_roundtrip[0][0].number==precise&&numeric_roundtrip[0][1].number==-0.125);
+    // 不正な数値の保存を試しても、この既存内容はそのまま。
+    assert(!jp_cel::write_csv(csv.string(),{{jp_cel::make_number(std::numeric_limits<double>::infinity())}}));
+    assert(jp_cel::read_csv(csv.string())[0][0].number==precise);
+    std::locale::global(prior_locale);
+
 
     {
         std::ofstream sample(multiline_csv, std::ios::binary);

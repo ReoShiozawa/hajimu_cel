@@ -362,6 +362,12 @@ Value fn_csv_write(int argc, Value* argv) {
     return hajimu_bool(jp_cel::write_csv(as_string(argv[0]), to_table(argv[1])));
 }
 
+Value fn_csv_spreadsheet(int argc,Value* argv){
+    if(argc<2)return hajimu_bool(false);return hajimu_bool(jp_cel::write_csv_spreadsheet(as_string(argv[0]),to_table(argv[1])));
+}
+Value fn_range_csv_spreadsheet(int argc,Value* argv){
+    if(argc<3)return hajimu_bool(false);return hajimu_bool(jp_cel::range_to_csv_spreadsheet(as_int(argv[0]),as_string(argv[1]),as_string(argv[2])));
+}
 Value fn_csv_to_sheet(int argc, Value* argv) {
     if (argc < 3) return hajimu_bool(false);
     return hajimu_bool(jp_cel::csv_to_sheet(as_int(argv[0]), as_string(argv[1]), as_string(argv[2])));
@@ -465,6 +471,10 @@ HajimuPluginFunc functions[] = {
     {"再計算", fn_recalculate, 1, 1},
     {"CSV読込", fn_csv_read, 1, 1},
     {"CSV書出", fn_csv_write, 2, 2},
+    {"表計算用CSV",fn_csv_spreadsheet,2,2},
+    {"範囲を表計算CSVへ",fn_range_csv_spreadsheet,3,3},
+    {"write_csv_spreadsheet",fn_csv_spreadsheet,2,2},
+    {"range_to_csv_spreadsheet",fn_range_csv_spreadsheet,3,3},
     {"CSVをシートへ", fn_csv_to_sheet, 3, 3},
     {"範囲をCSVへ", fn_range_to_csv, 3, 3},
     {"合計式", fn_sum_formula, 1, 1},
