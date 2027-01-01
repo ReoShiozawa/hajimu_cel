@@ -1,6 +1,7 @@
 """Exercise two independent interpreter processes; inspect OOXML cells without the package."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -97,5 +98,13 @@ print(C["閉じる"](b))''')==["真","真"]
         (d/"alias.xlsx").symlink_to(target)
         assert run("symlink",'var b=C["新規作成"]()\nprint(C["save_new"](b,"alias.xlsx")==false)\nprint(C["edit_open"]("alias.xlsx")==0)')==["真","真"]
         assert digest(target)==hashlib.sha256(initial).hexdigest()
+    # Refuse aliases for the document and its locking inode, maintaining the original data.
+    os.link(target,d/"hard.xlsx")
+    assert run("hard-doc",'print(C["edit_open"]("model.xlsx")==0)')==["真"]
+    (d/"hard.xlsx").unlink()
+    os.link(d/"model.xlsx.jp-cel.lock",d/"alias-lock")
+    assert run("hard-lock",'print(C["edit_open"]("model.xlsx")==0)')==["真"]
+    (d/"alias-lock").unlink()
+    assert digest(target)==hashlib.sha256(initial).hexdigest()
     assert not list(d.glob(".jp-cel-*.tmp"))
 print("PASS guarded workbook: 3072 exact OOXML cells, formula/string, competing edit, stale bytes, worker exit, no-overwrite")
