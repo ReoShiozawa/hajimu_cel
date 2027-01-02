@@ -74,7 +74,7 @@ public:
     uint64_t tellp() const { return position_; }
     void flush() { if (!*this || std::fflush(file_) != 0) failed_ = true; }
 
-    bool publish(const std::filesystem::path& target) {
+    bool publish(const std::filesystem::path& target, bool replace = true) {
         flush();
         if (!*this) return false;
 #ifdef _WIN32
@@ -86,8 +86,13 @@ public:
         file_ = nullptr;
         if (closed != 0) return false;
 #ifdef _WIN32
-        if (!MoveFileExW(path_.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return false;
+        if (!MoveFileExW(path_.c_str(), target.c_str(), (replace ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH)) return false;
 #else
+        if (!replace) {
+            // link is atomic and fails even if a competing creator wins after our initial checks.
+            if (::link(path_.c_str(), target.c_str()) != 0) return false;
+            return true; // The destructor unlinks only our original staging name.
+        }
         if (::rename(path_.c_str(), target.c_str()) != 0) return false;
 #endif
         path_.clear();

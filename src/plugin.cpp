@@ -136,6 +136,50 @@ Value fn_save_workbook_as(int argc, Value* argv) {
     return hajimu_bool(jp_cel::save_workbook_as(as_int(argv[0]), as_string(argv[1])));
 }
 
+// The checked entry points do not coerce strings into IDs, formulas or numbers.
+bool bounded_id(const Value& v,int lo,int hi){
+    return v.type==VALUE_NUMBER && std::isfinite(v.number) && v.number>=lo && v.number<=hi && std::trunc(v.number)==v.number;
+}
+bool valid_filename(const Value& v){
+    return v.type==VALUE_STRING && v.string.data && v.string.byte_length>0 &&
+           std::string(v.string.data,size_t(v.string.byte_length)).find('\0')==std::string::npos;
+}
+Value fn_save_new(int n,Value* v){
+    return hajimu_bool(n==2 && bounded_id(v[0],1,INT32_MAX) && valid_filename(v[1]) &&
+                       jp_cel::save_workbook_new(as_int(v[0]),as_string(v[1])));
+}
+Value fn_edit_begin(int n,Value* v){
+    return hajimu_number(n==1 && valid_filename(v[0])?jp_cel::open_workbook_locked(as_string(v[0])):0);
+}
+Value fn_edit_commit(int n,Value* v){
+    return hajimu_bool(n==1 && bounded_id(v[0],1,INT32_MAX) && jp_cel::commit_workbook_locked(as_int(v[0])));
+}
+Value fn_append_rows(int n,Value* v){
+    if(n!=3 || !bounded_id(v[0],1,INT32_MAX) || !bounded_id(v[1],0,1048576) || v[2].type!=VALUE_ARRAY)
+        return hajimu_bool(false);
+    auto& data=v[2].array;size_t cells=0,bytes=0;
+    if(data.length<1 || data.length>4096)return hajimu_bool(false);
+    for(int i=0;i<data.length;++i){
+        auto& row=data.elements[i];
+        if(row.type!=VALUE_ARRAY || row.array.length<1 || row.array.length>256)return hajimu_bool(false);
+        cells+=size_t(row.array.length);if(cells>65536)return hajimu_bool(false);
+        for(int j=0;j<row.array.length;++j){
+            auto& a=row.array.elements[j];
+            if(a.type==VALUE_STRING){
+                if(!a.string.data || a.string.byte_length<0 || a.string.byte_length>32767)return hajimu_bool(false);
+                bytes+=size_t(a.string.byte_length);
+                // XML 1.0 does not allow controls other than tab, LF, CR.
+                for(int k=0;k<a.string.byte_length;++k){
+                    auto ch=static_cast<unsigned char>(a.string.data[k]);
+                    if(ch<32 && ch!=9 && ch!=10 && ch!=13)return hajimu_bool(false);
+                }
+            }else if(a.type==VALUE_NUMBER){if(!std::isfinite(a.number))return hajimu_bool(false);}
+            else if(a.type!=VALUE_NULL && a.type!=VALUE_BOOL)return hajimu_bool(false);
+        }
+        if(bytes>(8u<<20))return hajimu_bool(false);
+    }
+    return hajimu_bool(jp_cel::append_rows(as_int(v[0]),as_int(v[1]),to_table(v[2])));
+}
 Value fn_close_workbook(int argc, Value* argv) {
     if (argc < 1) return hajimu_bool(false);
     return hajimu_bool(jp_cel::close_workbook(as_int(argv[0])));
@@ -424,6 +468,10 @@ Value fn_clear_error(int, Value*) {
 HajimuPluginFunc functions[] = {
     {"新規作成", fn_new_workbook, 0, 0},
     {"開く", fn_open_workbook, 1, 1},
+    {"新規ファイル保存",fn_save_new,2,2},{"save_new",fn_save_new,2,2},
+    {"排他編集",fn_edit_begin,1,1},{"edit_open",fn_edit_begin,1,1},
+    {"排他確定",fn_edit_commit,1,1},{"edit_commit",fn_edit_commit,1,1},
+    {"行末追加",fn_append_rows,3,3},{"append_rows",fn_append_rows,3,3},
     {"保存", fn_save_workbook, 1, 1},
     {"別名保存", fn_save_workbook_as, 2, 2},
     {"閉じる", fn_close_workbook, 1, 1},

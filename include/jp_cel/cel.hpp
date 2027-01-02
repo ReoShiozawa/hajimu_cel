@@ -83,6 +83,10 @@ int new_workbook();
 int open_workbook(const std::string& path);
 bool save_workbook(int workbook_id);
 bool save_workbook_as(int workbook_id, const std::string& path);
+bool save_workbook_new(int id,const std::string& path);
+int open_workbook_locked(const std::string& path);
+bool commit_workbook_locked(int id);
+bool append_rows(int sheet_id,int expected,const std::vector<std::vector<CellValue>>& rows);
 bool close_workbook(int workbook_id);
 bool workbook_dirty(int workbook_id);
 

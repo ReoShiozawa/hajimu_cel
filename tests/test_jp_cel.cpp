@@ -4,6 +4,7 @@
 #undef NDEBUG // Releaseでもassertが検証と準備処理を実行するようにする。
 #endif
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -327,6 +328,24 @@ int main() {
     assert(numeric);
     assert(jp_cel::cell_value_to_string(*shared) == "共有文字列");
     assert(jp_cel::cell_value_to_string(*numeric) == "42");
+
+    // This subset also runs on hosted CI when a native interpreter is not installed.
+    auto nonce=std::chrono::steady_clock::now().time_since_epoch().count();
+    fs::path case_dir=fs::temp_directory_path()/("jp-cel-guarded-test-"+std::to_string(nonce));
+    assert(fs::create_directory(case_dir)); // Never re-use an existing directory or document.
+    fs::path checked=case_dir/"test.xlsx";
+    int fresh=jp_cel::new_workbook();int part=jp_cel::add_sheet(fresh,"measurements");
+    assert(jp_cel::append_rows(part,0,{{jp_cel::make_number(0),jp_cel::make_text("=literal")}}));
+    assert(!jp_cel::append_rows(part,0,{{jp_cel::make_number(2)}}));
+    assert(jp_cel::save_workbook_new(fresh,checked.string()));
+    assert(!jp_cel::save_workbook_new(fresh,checked.string()));
+    assert(jp_cel::close_workbook(fresh));
+    int editor=jp_cel::open_workbook_locked(checked.string());assert(editor>0);
+    assert(jp_cel::open_workbook_locked(checked.string())==0);
+    assert(!jp_cel::save_workbook(editor));
+    assert(jp_cel::commit_workbook_locked(editor));
+    assert(!jp_cel::commit_workbook_locked(editor));
+    fs::remove(checked);fs::remove(checked.string()+".jp-cel.lock");fs::remove(case_dir);
 
     jp_cel::close_workbook(book);
     jp_cel::close_workbook(reopened);

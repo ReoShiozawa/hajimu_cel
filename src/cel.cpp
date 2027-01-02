@@ -4,6 +4,7 @@
 #include <charconv>
 #include <locale>
 #include "staged_output.hpp"
+#include "document_lease.hpp"
 #include <cmath>
 #include <cctype>
 #include <cstdint>
@@ -26,6 +27,7 @@ namespace jp_cel {
 namespace {
 
 Registry g_registry;
+std::map<int,std::unique_ptr<detail::DocumentLease>> edit_leases;
 
 constexpr uint32_t ZIP_LOCAL_FILE_HEADER = 0x04034b50;
 constexpr uint32_t ZIP_CENTRAL_DIRECTORY_HEADER = 0x02014b50;
@@ -386,7 +388,7 @@ bool write_zip(detail::StagedOutput& out, const std::string& path, std::vector<Z
     return true;
 }
 
-bool write_zip_atomic(const std::string& path, std::vector<ZipEntry> entries) {
+bool write_zip_atomic(const std::string& path, std::vector<ZipEntry> entries, bool replace=true, const detail::DocumentLease* lease=nullptr) {
     namespace fs = std::filesystem;
     try {
         std::u8string filename(path.begin(), path.end());
@@ -399,7 +401,8 @@ bool write_zip_atomic(const std::string& path, std::vector<ZipEntry> entries) {
 
         detail::StagedOutput staged(parent);
         if (!write_zip(staged, path, std::move(entries))) return false;
-        if (!staged.publish(target)) return fail("既存ファイルを変更せず保存を中止しました: " + path);
+        if (lease && (!lease->unchanged() || staged.tellp()>(16u<<20))) return fail("元文書が変化したか、編集用サイズ上限を超えています。");
+        if (!staged.publish(target,replace)) return fail("既存ファイルを変更せず保存を中止しました: " + path);
         return true;
     } catch (const std::exception&) {
         return fail("一時ファイルを用意できません: " + path);
@@ -1350,6 +1353,7 @@ bool save_workbook_as(int workbook_id, const std::string& path) {
     clear_error();
     Workbook* workbook = find_workbook(workbook_id);
     if (!workbook) return fail("ブックが見つかりません。");
+    if (edit_leases.count(workbook_id)) return fail("排他編集中は排他確定を使ってください。");
     if (path.empty()) return fail("保存先パスが空です。");
     auto entries = build_xlsx_entries(*workbook);
     if (!write_zip_atomic(path, std::move(entries))) return false;
@@ -1358,8 +1362,40 @@ bool save_workbook_as(int workbook_id, const std::string& path) {
     return true;
 }
 
+bool save_workbook_new(int id,const std::string& path){
+    clear_error();
+    auto* book=find_workbook(id);
+    if(!book || path.empty() || edit_leases.count(id))return fail("ブック、保存先、または編集状態が不正です。");
+    if(!write_zip_atomic(path,build_xlsx_entries(*book),false))return false;
+    book->path=path;book->dirty=false;return true;
+}
+
+int open_workbook_locked(const std::string& path){
+    clear_error();
+    if(edit_leases.size()>=4 || path.empty()){fail("排他文書数/パスが不正です。");return 0;}
+    std::error_code ec;auto target=std::filesystem::absolute(std::filesystem::u8path(path),ec);
+    if(ec || !std::filesystem::is_regular_file(std::filesystem::symlink_status(target,ec)) || ec){
+        fail("既存の通常ファイルを指定してください。");return 0;
+    }
+    auto lease=std::make_unique<detail::DocumentLease>(target);
+    if(!lease->acquire() || !lease->read(lease->original)){fail("文書が編集中または読み取り不能です。");return 0;}
+    auto normalized=target.u8string();
+    int id=open_workbook(std::string(normalized.begin(),normalized.end()));if(!id)return 0;
+    if(!lease->unchanged()){close_workbook(id);fail("読み込み中に元文書が変更されました。");return 0;}
+    edit_leases.emplace(id,std::move(lease));return id;
+}
+
+bool commit_workbook_locked(int id){
+    clear_error();auto it=edit_leases.find(id);auto* book=find_workbook(id);
+    if(!book || it==edit_leases.end())return fail("排他編集ハンドルが必要です。");
+    if(!write_zip_atomic(book->path,build_xlsx_entries(*book),true,it->second.get()))return false;
+    // A successfully committed edit is terminal. No stale unlocked handle to the target remains.
+    return close_workbook(id);
+}
+
 bool close_workbook(int workbook_id) {
     clear_error();
+    edit_leases.erase(workbook_id);
     auto& workbooks = g_registry.workbooks;
     auto old_size = workbooks.size();
     workbooks.erase(std::remove_if(workbooks.begin(), workbooks.end(), [&](const Workbook& workbook) {
@@ -1645,6 +1681,31 @@ bool set_range(int sheet_id, const std::string& start_address, const std::vector
         }
     }
     if (Workbook* workbook = workbook_for_sheet(sheet_id)) workbook->dirty = true;
+    return true;
+}
+
+bool append_rows(int sheet_id,int expected,const std::vector<std::vector<CellValue>>& rows){
+    clear_error();auto* sheet=find_sheet(sheet_id);
+    if(!sheet)return fail("シートがありません。");
+    int last=sheet->cells.empty()?0:sheet->cells.rbegin()->first.first;
+    if(expected!=last || rows.empty() || rows.size()>4096 || rows.size()>size_t(XLSX_MAX_ROWS-last))
+        return fail("行末が変わったか、行数の上限を超えました。");
+    size_t width=rows.front().size();
+    if(!width || width>256 || rows.size()*width>65536 ||
+       sheet->cells.size()>MAX_OPERATION_CELLS || rows.size()*width>MAX_OPERATION_CELLS-sheet->cells.size())return fail("追加セル数の上限です。");
+    // Stage only the new reduced page. Existing worksheets and their cells are not copied.
+    decltype(sheet->cells) pending;
+    for(size_t r=0;r<rows.size();++r){
+        if(rows[r].size()!=width)return fail("行の幅が一致しません。");
+        for(size_t c=0;c<width;++c){
+            const auto& v=rows[r][c];
+            if(v.kind==CellKind::Formula || (v.kind==CellKind::Number&&!std::isfinite(v.number)))
+                return fail("明示的な有限数値/文字列/真偽値/空セルが必要です。");
+            pending.emplace(std::make_pair(last+1+int(r),1+int(c)),Cell{v,{}});
+        }
+    }
+    sheet->cells.merge(pending);
+    if(auto* book=workbook_for_sheet(sheet_id))book->dirty=true;
     return true;
 }
 
